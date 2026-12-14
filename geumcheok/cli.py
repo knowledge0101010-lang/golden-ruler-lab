@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,7 @@ def _cmd_motif(_: argparse.Namespace) -> int:
 
 def _cmd_translate(ns: argparse.Namespace) -> int:
     src = Path(ns.file)
-    if not src.exists():
+    if not src.is_file():
         print(f"파일 없음: {src}", file=sys.stderr)
         return 1
     dest = transpile_file(src, host=ns.host)
@@ -41,6 +42,9 @@ def _cmd_translate(ns: argparse.Namespace) -> int:
 
 def _cmd_lex(ns: argparse.Namespace) -> int:
     src = Path(ns.file)
+    if not src.is_file():
+        print(f"파일 없음: {src}", file=sys.stderr)
+        return 1
     text = src.read_text(encoding="utf-8")
     toks = tokenize(text)
     kws = keyword_set(text)
@@ -53,38 +57,42 @@ def _cmd_lex(ns: argparse.Namespace) -> int:
 
 def _run_cangjie(src: Path) -> int:
     cj_text = transpile(src.read_text(encoding="utf-8"), host="cangjie")
-    # Strip leading auto-header comments for package file — keep body
     smoke = _ROOT / "smoke_cjpm"
     main_cj = smoke / "src" / "main.cj"
-    # Ensure package + body
-    body = cj_text
-    if "package " not in body:
-        body = "package smoke_cjpm\n\n" + body
-    main_cj.write_text(body, encoding="utf-8")
 
-    # geumcheok → claude-science → vendor → cangjie-mini-ide
-    env_setup = (
-        _ROOT.parents[3] / "system" / "untitled-bridge" / "envsetup-mac105.sh"
+    # Optional local SDK env script (owner layout); only sourced if it exists.
+    candidates = []
+    if len(_ROOT.parents) > 3:
+        candidates.append(
+            _ROOT.parents[3] / "system" / "untitled-bridge" / "envsetup-mac105.sh"
+        )
+    candidates.append(
+        Path.home() / "Projects/cangjie-mini-ide/system/untitled-bridge/envsetup-mac105.sh"
     )
-    if not env_setup.is_file():
-        env_setup = Path.home() / "Projects/cangjie-mini-ide/system/untitled-bridge/envsetup-mac105.sh"
+    env_setup = next((c for c in candidates if c.is_file()), candidates[-1])
 
+    # Check the host first: without cjpm we must not overwrite the tracked
+    # smoke_cjpm/src/main.cj as a side effect of a failed run.
     if not shutil.which("cjpm") and not env_setup.is_file():
         out = src.with_suffix(".cj")
         out.write_text(cj_text, encoding="utf-8")
         print(f"cjpm/env 없음 — 변환만 저장: {out}", file=sys.stderr)
         return 2
 
-    script = f"""
-set -euo pipefail
-if [ -f "{env_setup}" ]; then
-  # shellcheck disable=SC1090
-  source "{env_setup}"
-fi
-cd "{smoke}"
-cjpm build
-cjpm run
-"""
+    body = cj_text
+    if "package " not in body:
+        body = "package smoke_cjpm\n\n" + body
+    main_cj.parent.mkdir(parents=True, exist_ok=True)
+    main_cj.write_text(body, encoding="utf-8")
+
+    script = (
+        "set -euo pipefail\n"
+        f"if [ -f {shlex.quote(str(env_setup))} ]; then\n"
+        f"  source {shlex.quote(str(env_setup))}\n"
+        "fi\n"
+        f"cd {shlex.quote(str(smoke))}\n"
+        "cjpm build\ncjpm run\n"
+    )
     print("Cangjie 호스트: cjpm build/run (smoke_cjpm)")
     return int(subprocess.call(["bash", "-lc", script]))
 
@@ -103,7 +111,7 @@ def _run_han(src: Path) -> int:
 
 def _cmd_run(ns: argparse.Namespace) -> int:
     src = Path(ns.file)
-    if not src.exists():
+    if not src.is_file():
         print(f"파일 없음: {src}", file=sys.stderr)
         return 1
     if ns.host == "han":

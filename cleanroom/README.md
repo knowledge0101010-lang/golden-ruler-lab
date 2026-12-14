@@ -7,5 +7,5 @@
 - 에이전트: **2 degrees**
 
 ```bash
-bash vendor/claude-science/geumcheok-cleanroom/smoke-all.sh
+bash cleanroom/smoke-all.sh   # 저장소 루트에서 실행 (모듈 11개 계약 검증)
 ```
